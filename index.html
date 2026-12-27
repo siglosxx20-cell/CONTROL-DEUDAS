@@ -23,6 +23,9 @@ input,select{width:100%;font:inherit;padding:.55rem;margin-top:.4rem;border:1px 
 button{font:inherit;padding:.55rem .9rem;margin-top:.5rem;border-radius:8px;border:1px solid var(--go);background:var(--go);color:var(--on);cursor:pointer}
 button.alt{background:none;color:var(--ink);border-color:var(--line)}
 summary{cursor:pointer;padding:.4rem 0;color:var(--go);font-weight:600}
+.box.Vencida,.box.Porvencer,.box.Pagada{border-width:2px;border-color:var(--e);background:color-mix(in srgb,var(--e) 16%,var(--card))}
+.Vencida{--e:#d92d20}.Porvencer{--e:#eab308}.Pagada{--e:#16a34a}
+.tabla{overflow:auto;max-height:18rem}table{border-collapse:collapse;width:100%;font-size:.8rem}td,th{text-align:right;padding:.3rem;border-bottom:1px solid var(--line);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -36,7 +39,13 @@ summary{cursor:pointer;padding:.4rem 0;color:var(--go);font-weight:600}
 <form id="form">
 <input id="n" required placeholder="Nombre o código" aria-label="Nombre">
 <input id="c" placeholder="Concepto" aria-label="Concepto">
-<input id="m" type="number" min="1" required placeholder="Valor (COP)" aria-label="Valor">
+<input id="m" type="number" min="1" required placeholder="Valor inicial (COP)" aria-label="Valor inicial">
+<input id="tn" required type="number" min="1" step="1" placeholder="Cantidad total de cuotas" aria-label="Cantidad total de cuotas">
+<input id="tk" type="number" min="0" step="1" placeholder="Cuotas ya pagadas" aria-label="Cuotas ya pagadas">
+<input id="tc" required type="number" min="0" placeholder="Valor de la cuota (con seguro)" aria-label="Valor de la cuota">
+<input id="ti" required type="number" min="0" step="0.01" placeholder="Interés mensual % (0 si no tiene)" aria-label="Interés mensual">
+<input id="ts" type="number" min="0" placeholder="Seguro mensual (0 si no tiene)" aria-label="Seguro mensual">
+<p id="prev"></p>
 <label><small>Próxima fecha de pago</small><input id="f" type="date" required></label>
 <button>Guardar deuda</button>
 </form></details>
@@ -48,7 +57,7 @@ summary{cursor:pointer;padding:.4rem 0;color:var(--go);font-weight:600}
 <script>
 const $=id=>document.getElementById(id);
 const hoy=new Date().toLocaleDateString('en-CA');
-let deudas,abierta=null,confirmar=null;
+let deudas,info=null,abierta=null,confirmar=null;
 try{deudas=JSON.parse(localStorage.getItem('deudas2'))}catch(e){}
 if(!Array.isArray(deudas))deudas=[];
 const pesos=v=>'$ '+Math.round(v).toLocaleString('es-CO');
@@ -57,6 +66,7 @@ const pagado=d=>d.pagos.reduce((s,p)=>s+(p.capital??p.valor),0);
 const fija=(s,i,n)=>s<=0||!n?0:i?s*i/(1-Math.pow(1+i,-n)):s/n;
 const saldo=d=>Math.max(0,d.monto-pagado(d));
 function mes(f){const [a,m,d]=f.split('-').map(Number);const u=new Date(a,m+1,0).getDate();return new Date(a,m,Math.min(d,u)).toLocaleDateString('en-CA')}
+function sumar(f,k){const [a,m,d]=f.split('-').map(Number);return new Date(a,m-1+k,Math.min(d,new Date(a,m+k,0).getDate())).toLocaleDateString('en-CA')}
 function guardar(){try{localStorage.setItem('deudas2',JSON.stringify(deudas));$('aviso').textContent=''}catch(e){$('aviso').textContent='No se pudo guardar en este dispositivo.'}pintar()}
 function el(t,x,c){const e=document.createElement(t);if(x)e.textContent=x;if(c)e.className=c;return e}
 function boton(t,fn,c){const b=el('button',t,c);b.type='button';b.onclick=fn;return b}
@@ -68,49 +78,90 @@ function pintar(){
   $('resumen').textContent='Pagado: '+pesos(p)+'. Deudas vencidas: '+v+'.';
   const orden=[...deudas].sort((a,b)=>(!saldo(a)-!saldo(b))||(a.fecha||'9').localeCompare(b.fecha||'9'));
   $('lista').replaceChildren(...orden.map(d=>{
-    const c=el('details','','box'),t=el('summary'),h=el('div','','head'),e=estado(d);
+    const c=el('details','','box '+estado(d).replace(' ','')),t=el('summary'),h=el('div','','head'),e=estado(d);
     c.open=abierta===d.id;t.onclick=()=>{abierta=c.open?null:d.id};
     h.append(el('span',d.nombre),el('span',saldo(d)?pesos(saldo(d)):'Pagada'));t.append(h);
     if(saldo(d))t.append(el('small',e+', '+ver(d.fecha),e==='Vencida'?'late':''));
     const b=el('progress');b.max=d.monto;b.value=pagado(d);
     c.append(t,el('small',(d.concepto?d.concepto+'. ':'')+'Pagado '+pesos(pagado(d))+' de '+pesos(d.monto)),b);
     if(saldo(d)){
-      const cu=campo('input','Cuotas restantes',{type:'number',min:1,step:1,value:d.n||'',placeholder:'Cuotas restantes'}),int=campo('input','Interés mensual %',{type:'number',min:0,step:'0.01',value:d.i??'',placeholder:'Interés mensual % (0 si no tiene)'});
-      const seg=campo('input','Seguro mensual',{type:'number',min:0,value:d.seg||'',placeholder:'Seguro mensual (0 si no tiene)'});
-      const val=campo('input','Valor',{type:'number',min:1,placeholder:'Valor a pagar'}),tipo=campo('select','Tipo de pago',{}),fec=campo('input','Fecha del pago',{type:'date',value:hoy}),med=campo('input','Medio de pago',{placeholder:'Medio de pago'}),info=el('p');
-      tipo.append(el('option','Cuota'),el('option','Abono a capital: reducir cuota'),el('option','Abono a capital: reducir plazo'));
-      const calc=()=>{
-        const S=saldo(d),i=(Number(int.value)||0)/100,n=Math.floor(Number(cu.value))||0;
-        const C=d.cuota&&n===d.n&&Number(int.value)===d.i?d.cuota:fija(S,i,n);
-        const G=Number(seg.value)||0,esCuota=tipo.value==='Cuota',v=Math.min(Number(val.value)||0,esCuota?S+Math.round(S*i)+G:S);
-        const capital=esCuota?Math.max(0,v-Math.round(S*i)-G):v,resto=S-capital;
-        let n2=n,C2=C;
-        if(esCuota)n2=n?Math.max(0,n-1):0;
-        else if(tipo.value.endsWith('cuota'))C2=fija(resto,i,n);
-        else if(n)n2=resto<=0?0:Math.ceil((i?-Math.log(1-resto*i/C)/Math.log(1+i):resto/C)-1e-6);
-        return {G,S,i,n,C,v,capital,resto,n2,C2,esCuota};
-      };
-      const ver2=()=>{const r=calc();
-        if(!r.n){info.textContent='Escribe las cuotas restantes y el interés para calcular.';return}
-        let t='Cuota actual: '+pesos(r.C+r.G)+(r.G?' (incluye seguro)':'')+' en '+r.n+' cuotas.';
-        if(r.v>0)t+=r.esCuota?' De este pago, a capital: '+pesos(r.capital)+'. Saldo: '+pesos(r.resto)+'.':' Nuevo saldo: '+pesos(r.resto)+'. Quedan '+r.n2+' cuotas de '+pesos(r.C2+r.G)+(tipo.value.endsWith('plazo')?' (la última puede ser menor).':'.');
-        info.textContent=t};
-      [cu,int,seg,val,tipo].forEach(x=>x.oninput=ver2);ver2();
-      c.append(cu,int,seg,tipo,val,info,fec,med,boton('Registrar pago',()=>{const r=calc();if(!(r.v>0)||!fec.value)return;if(!r.esCuota&&!r.n){info.textContent='Para abonar a capital, escribe las cuotas restantes.';return}
-        d.pagos.push({fecha:fec.value,valor:r.v,capital:r.capital,medio:med.value,tipo:tipo.value,antes:{n:d.n,i:d.i,cuota:d.cuota,seg:d.seg,fecha:d.fecha}});
-        if(r.n){d.n=r.n2;d.i=r.i*100;d.i=Number(int.value)||0;d.cuota=r.C2;d.seg=r.G}
-        if(r.esCuota)d.fecha=mes(fec.value);guardar()}));
+      const S=saldo(d),i=(d.i||0)/100,G=d.seg||0,C=d.cuota||0,n=d.n||0,interes=Math.round(S*i);
+      const registrar=(valor,capital,tipo,cambio)=>{d.pagos.push({fecha:hoy,valor:Math.round(valor),capital,medio:'',tipo,antes:{n:d.n,i:d.i,cuota:d.cuota,seg:d.seg,fecha:d.fecha}});cambio();confirmar=null;guardar()};
+      if(C){
+        const total=n===1?S+interes+G:Math.min(C+G,S+interes+G),k='pago-'+d.id;
+        c.append(el('p',(n?'Quedan '+n+' cuotas. ':'')+(total-interes-G<=0?'La cuota no alcanza a cubrir el interés.':'')),
+          boton((confirmar===k?'Confirmar pago de ':'Pagar cuota ')+pesos(total),()=>{if(confirmar!==k){confirmar=k;pintar();return}registrar(total,Math.max(0,Math.round(total-interes-G)),'Cuota',()=>{if(n)d.n=n-1;d.fecha=mes(d.fecha||hoy)})}));
+      }else c.append(el('p','Completa los datos de la cuota para poder pagarla.'));
+      if(C&&n){
+        const x=el('details'),val=campo('input','Valor del abono',{type:'number',min:1,placeholder:'Valor del abono'}),tipo=campo('select','Efecto del abono',{}),info=el('p');
+        tipo.append(el('option','Reducir cuota'),el('option','Reducir plazo'));
+        const calc=()=>{const v=Math.min(Number(val.value)||0,S),R=S-v,plazo=tipo.value==='Reducir plazo';
+          const n2=R<=0?0:plazo?Math.ceil((i?-Math.log(1-R*i/C)/Math.log(1+i):R/C)-1e-6):n;
+          return {v,R,n2,C2:plazo?C:fija(R,i,n)}};
+        val.oninput=tipo.oninput=()=>{const r=calc();info.textContent=r.v?'Nuevo saldo: '+pesos(r.R)+'. Quedan '+r.n2+' cuotas de '+pesos(r.C2+G)+'.':''};
+        x.append(el('summary','Abono extraordinario a capital'),val,tipo,info,boton('Registrar abono',()=>{const r=calc();if(!r.v)return;registrar(r.v,r.v,'Abono: '+tipo.value.toLowerCase(),()=>{d.n=r.n2;d.cuota=r.C2})}));
+        c.append(x);
+      }
+      const y=el('details'),num=(label,v)=>campo('input',label,{type:'number',min:0,step:'0.01',placeholder:label,value:v});
+      const ec=num('Valor de la cuota (con seguro)',C?Math.round(C+G):''),ei=num('Interés mensual %',d.i??''),en=num('Cuotas restantes',d.n||''),es=num('Seguro mensual',d.seg||'');
+      y.append(el('summary','Datos de la cuota'),el('small','Valor de la cuota, con seguro'),ec,el('small','Interés mensual %'),ei,el('small','Cuotas restantes'),en,el('small','Seguro mensual'),es,
+        boton('Guardar datos',()=>{const g=Number(es.value)||0;if(!(Number(ec.value)>g))return;d.cuota=Number(ec.value)-g;d.i=Number(ei.value)||0;d.n=Math.floor(Number(en.value))||0;d.seg=g;guardar()}));
+      c.append(y);
       const prox=campo('input','Próxima fecha de pago',{type:'date',value:d.fecha});
       prox.onchange=()=>{d.fecha=prox.value;guardar()};
       c.append(el('div','Próxima fecha de pago'),prox);
     }
-    d.pagos.forEach((q,i)=>{const r=el('div','','head'),k=d.id+'-'+i;
-      r.append(el('small',ver(q.fecha)+', '+q.tipo+(q.medio?' ('+q.medio+')':'')+': '+pesos(q.valor)),boton(confirmar===k?'Confirmar borrado':'Borrar',()=>{if(confirmar===k){if(i===d.pagos.length-1&&q.antes)Object.assign(d,{n:undefined,i:undefined,cuota:undefined,seg:undefined},q.antes);d.pagos.splice(i,1);confirmar=null;guardar()}else{confirmar=k;pintar()}},'alt'));c.append(r)});
+    c.append(boton(info===d.id?'Ocultar información':'ⓘ Información',()=>{info=info===d.id?null:d.id;pintar()},'alt'));
+    if(info===d.id){
+      const z=el('div'),S=saldo(d),i=(d.i||0)/100,C=d.cuota||0,G=d.seg||0,filas=[];
+      let R=S,f=d.fecha||hoy,intereses=0,total=0;
+      for(let k=1;C>R*i&&R>0.5&&k<=600;k++){
+        const it=R*i,cap=k===d.n?R:Math.min(R,C-it);R-=cap;intereses+=it;total+=cap+it+G;
+        filas.push([k,ver(f),pesos(cap+it+G),pesos(it),pesos(cap),pesos(R)]);f=sumar(d.fecha||hoy,k);
+      }
+      const dato=t=>z.append(el('div',t));
+      dato('Estado: '+estado(d));
+      dato('Avance: '+Math.round(pagado(d)/d.monto*100)+' % del capital');
+      dato('Total desembolsado en pagos: '+pesos(d.pagos.reduce((a,q)=>a+q.valor,0)));
+      if(filas.length){
+        dato('Cuotas por pagar: '+filas.length);
+        dato('Termina aproximadamente: '+filas[filas.length-1][1]);
+        dato('Intereses por pagar: '+pesos(intereses));
+        dato('Total por pagar: '+pesos(total));
+        const t=el('table'),w=el('div','','tabla');
+        [['#','Fecha','Cuota','Interés','Capital','Saldo'],...filas].forEach((x,j)=>{const tr=el('tr');x.forEach(v=>tr.append(el(j?'td':'th',String(v))));t.append(tr)});
+        w.append(t);z.append(el('h3','Tabla de pagos'),w);
+      }else if(S)dato('Completa los datos de la cuota para ver la tabla y la fecha final.');
+      z.append(el('h3','Pagos realizados'));
+      if(!d.pagos.length)dato('Aún no hay pagos.');
+      d.pagos.forEach((q,i)=>{const r=el('div','','head'),k=d.id+'-'+i;
+      r.append(el('small',ver(q.fecha)+', '+q.tipo+(q.medio?' ('+q.medio+')':'')+': '+pesos(q.valor)),boton(confirmar===k?'Confirmar borrado':'Borrar',()=>{if(confirmar===k){if(i===d.pagos.length-1&&q.antes)Object.assign(d,{n:undefined,i:undefined,cuota:undefined,seg:undefined},q.antes);d.pagos.splice(i,1);confirmar=null;guardar()}else{confirmar=k;pintar()}},'alt'));z.append(r)});
+    c.append(z);
+    }
     c.append(boton(confirmar===d.id?'Confirmar: eliminar deuda':'Eliminar deuda',()=>{if(confirmar===d.id){deudas=deudas.filter(x=>x!==d);guardar()}else{confirmar=d.id;pintar()}},'alt'));
     return c;
   }));
 }
-$('form').onsubmit=e=>{e.preventDefault();deudas.push({id:Date.now(),nombre:$('n').value.trim(),concepto:$('c').value.trim(),monto:Number($('m').value),fecha:$('f').value,pagos:[]});$('form').reset();guardar()};
+function nueva(){
+  const v=id=>Number($(id).value)||0,m=v('m'),n=Math.floor(v('tn')),k=Math.floor(v('tk')),i=v('ti')/100,G=v('ts');
+  const C=v('tc')?v('tc')-G:fija(m,i,n);
+  let S=m,err='';
+  if(k){
+    if(!C)err='Escribe la cantidad de cuotas o el valor de la cuota.';
+    else if(n&&k>n)err='Las cuotas pagadas no pueden superar el total.';
+    else if(C<=m*i)err='La cuota no alcanza a cubrir el interés.';
+    else for(let q=0;q<k;q++)S=Math.max(0,S-(C-S*i));
+    if(n&&k===n)S=0;
+  }
+  return {m,n,k,i,G,C,S:Math.round(S),err};
+}
+$('form').oninput=()=>{const x=nueva();$('prev').textContent=x.err||(x.m?'Saldo estimado: '+pesos(x.S)+(x.C?'. Cuota: '+pesos(x.C+x.G):''):'')};
+$('form').onsubmit=e=>{e.preventDefault();const x=nueva();if(x.err){$('prev').textContent=x.err;return}
+  const d={id:Date.now(),nombre:$('n').value.trim(),concepto:$('c').value.trim(),monto:x.m,fecha:$('f').value,pagos:[],i:x.i*100,seg:x.G};
+  if(x.n)d.n=x.n-x.k;
+  if(x.C)d.cuota=x.C;
+  if(x.k)d.pagos.push({fecha:hoy,valor:Math.round(x.k*(x.C+x.G)),capital:x.m-x.S,medio:'',tipo:x.k+' cuotas ya pagadas'});
+  deudas.push(d);$('form').reset();$('prev').textContent='';guardar()};
 pintar();
 let nuevo;
 $('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(deudas)],{type:'application/json'}));a.download='deudas-'+hoy+'.json';a.click()};
